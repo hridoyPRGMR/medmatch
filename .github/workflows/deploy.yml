@@ -109,8 +109,22 @@ jobs:
           compose="docker compose -f compose.prod.yaml"
           $compose pull
           $compose up -d --no-build --wait --wait-timeout 180
-          $compose exec -T api uv run --no-sync python -c \
-            "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health')"
+          # The API needs a while to start on a small server, so keep asking.
+          # </dev/null stops exec from swallowing the rest of this script.
+          healthy() {
+            $compose exec -T api python -c \
+              "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health')" \
+              </dev/null 2>/dev/null
+          }
+          for attempt in $(seq 40); do
+            healthy && break
+            if [ "$attempt" = 40 ]; then
+              $compose logs --tail 50 api
+              echo "The API did not become healthy" >&2
+              exit 1
+            fi
+            sleep 3
+          done
           $compose ps
           docker image prune -af >/dev/null
           REMOTE
