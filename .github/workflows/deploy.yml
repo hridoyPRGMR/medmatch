@@ -1,0 +1,116 @@
+# Manual only: Actions tab > Deploy > Run workflow.
+# test -> build -> deploy; a failed step stops everything after it.
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: API lint and tests
+        working-directory: medmatch-api
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+        run: |
+          uv sync --frozen
+          uv run ruff check
+          uv run ruff format --check
+          uv run pytest -q
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend lint and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.sha }}
+      # Only needed so that Compose can read the file; not used by the build.
+      DOMAIN: unused
+      POSTGRES_PASSWORD: unused
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and push images
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export REGISTRY="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          cp medmatch-api/.env.example medmatch-api/.env
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker compose -f compose.prod.yaml build api frontend
+          docker compose -f compose.prod.yaml push api frontend
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+    steps:
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.SSH_KEY }}
+          # The server's public key; replace it if the VM is recreated.
+          KNOWN_HOSTS: medmatch-demo.eastasia.cloudapp.azure.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGexb+GS6TfgyZTj07wTVIwvxp/ThZMzjxlNUtv4VYoY
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" | tr -d '\r' > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+      - name: Deploy
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOST: medmatch-demo.eastasia.cloudapp.azure.com
+          USER_NAME: azureuser
+        run: |
+          remote() { ssh -i ~/.ssh/deploy "$USER_NAME@$HOST" "$@"; }
+          echo "$TOKEN" | remote "docker login ghcr.io -u $GITHUB_ACTOR --password-stdin"
+          remote "bash -s -- $GITHUB_SHA ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" <<'REMOTE'
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          cd ~/medmatch
+          git fetch origin main
+          git merge --ff-only "$1"
+          # Remember the images, so a manual "up -d" uses the same ones.
+          sed -i '/^REGISTRY=/d;/^TAG=/d' .env
+          printf 'REGISTRY=%s\nTAG=%s\n' "$2" "$1" >> .env
+          compose="docker compose -f compose.prod.yaml"
+          $compose pull
+          $compose up -d --no-build --wait --wait-timeout 180
+          $compose exec -T api uv run --no-sync python -c \
+            "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health')"
+          $compose ps
+          docker image prune -af >/dev/null
+          REMOTE

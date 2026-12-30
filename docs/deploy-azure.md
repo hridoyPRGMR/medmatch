@@ -64,12 +64,43 @@ Defaults: 20 per visitor per hour, 100 per day for everyone. To change them, add
 `RATE_LIMIT_PER_HOUR` or `RATE_LIMIT_PER_DAY` to `.env` and run `up -d` again.
 Counts reset when the API restarts. Also set a quota or budget on the Gemini key.
 
-## Update, logs, cost
+## Deploy from GitHub (manual button)
+
+Do the steps above once first. The workflow expects the clone in `~/medmatch`.
+
+**1. Make a key used only for deployment** (PowerShell on your PC):
+
+```powershell
+$server = "azureuser@<address>"
+ssh-keygen -t ed25519 -N "" -C github-deploy -f "$HOME\.ssh\medmatch_deploy"
+Get-Content "$HOME\.ssh\medmatch_deploy.pub" |
+  ssh -i "<your .pem key>" $server "cat >> ~/.ssh/authorized_keys"
+```
+
+**2. Add one repository secret** in GitHub: Settings → Secrets and variables →
+Actions → New repository secret. Name it `SSH_KEY` and paste the result of:
+
+```powershell
+Get-Content "$HOME\.ssh\medmatch_deploy" -Raw | Set-Clipboard
+```
+
+The server's address, username and public host key are in
+`.github/workflows/deploy.yml`; change them there if the VM is recreated.
+
+**3. Deploy:** commit and push, then GitHub → **Actions** → **Deploy** →
+**Run workflow** on `main`. It tests, builds the images, and deploys. If tests
+or the build fail, the server is not touched.
+
+To revoke GitHub's access, delete the `github-deploy` line from
+`~/.ssh/authorized_keys` on the server.
+
+To go back to an earlier version, set `TAG=` in the server's `.env` to that
+commit's full SHA. The image is pulled again only while you are logged in to
+ghcr.io, or if the packages are public. Database changes are not undone.
+
+## Logs and cost
 
 ```bash
-git pull && docker compose -f compose.prod.yaml build api \
-  && docker compose -f compose.prod.yaml build frontend \
-  && docker compose -f compose.prod.yaml up -d
 docker compose -f compose.prod.yaml logs -f api worker
 ```
 

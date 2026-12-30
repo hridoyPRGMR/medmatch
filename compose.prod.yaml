@@ -22,7 +22,7 @@ services:
 
   api: &backend
     build: ./medmatch-api
-    image: medmatch-api
+    image: ${REGISTRY:-local}/medmatch-api:${TAG:-latest}
     restart: unless-stopped
     env_file: ./medmatch-api/.env
     environment:
@@ -43,6 +43,7 @@ services:
     command: ["uv", "run", "--no-sync", "python", "-m", "medmatch_api.worker"]
 
   frontend:
+    image: ${REGISTRY:-local}/medmatch-frontend:${TAG:-latest}
     build:
       context: ./frontend
       args:
