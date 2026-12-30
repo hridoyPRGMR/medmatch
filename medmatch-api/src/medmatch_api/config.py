@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     s3_access_key_id: str | None = None
     s3_secret_access_key: str | None = None
     s3_region: str = "auto"
+    # Calls to endpoints that use Gemini. 0 turns a limit off.
+    rate_limit_per_hour: int = Field(default=30, ge=0)
+    rate_limit_per_day: int = Field(default=200, ge=0)
     worker_concurrency: int = Field(default=4, ge=1, le=8)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
     worker_max_attempts: int = Field(default=5, ge=1, le=20)

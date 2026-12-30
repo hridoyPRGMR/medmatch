@@ -1,0 +1,11 @@
+{$DOMAIN} {
+	request_body {
+		max_size 12MB
+	}
+	# To require a shared password, uncomment and paste the output of
+	# `docker compose -f compose.prod.yaml exec caddy caddy hash-password`
+	# basic_auth {
+	#	reviewer PASTE_HASH_HERE
+	# }
+	reverse_proxy frontend:3000
+}

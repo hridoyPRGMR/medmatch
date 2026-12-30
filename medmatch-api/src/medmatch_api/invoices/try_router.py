@@ -3,7 +3,15 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 
 from medmatch_api.invoices import repo
 from medmatch_api.invoices.drafting import draft_facts, with_retry
@@ -29,16 +37,18 @@ from medmatch_api.invoices.schemas import (
     TestMatchResult,
     normalize_invoice_ref,
 )
+from medmatch_api.rate_limit import limit_ai_requests
 
 logger = logging.getLogger("medmatch_api.try")
 router = APIRouter(prefix="/api/try", tags=["test your own invoice"])
+limited = [Depends(limit_ai_requests)]
 
 # Must stay below the frontend proxy timeout.
 EXTRACT_DEADLINE_SECONDS = 150
 DRAFT_DEADLINE_SECONDS = 45
 
 
-@router.post("/extract", response_model=InvoiceExtraction)
+@router.post("/extract", response_model=InvoiceExtraction, dependencies=limited)
 async def extract_invoice(request: Request, file: UploadFile = File(...)):  # noqa: B008
     settings = request.app.state.settings
     document = await file.read(settings.max_upload_bytes + 1)
@@ -76,7 +86,7 @@ async def scenario(payload: ScenarioRequest):
     return build_scenario(payload.invoice, payload.scenario, payload.received_date)
 
 
-@router.post("/match", response_model=TestMatchResult)
+@router.post("/match", response_model=TestMatchResult, dependencies=limited)
 async def match(payload: TestMatchRequest, request: Request):
     settings = request.app.state.settings
     invoice = payload.invoice
@@ -102,7 +112,7 @@ async def match(payload: TestMatchRequest, request: Request):
     return await respond(request, invoice, procurement, result)
 
 
-@router.post("/sample", response_model=TestMatchResult)
+@router.post("/sample", response_model=TestMatchResult, dependencies=limited)
 async def match_sample(
     request: Request,
     file: UploadFile = File(...),  # noqa: B008

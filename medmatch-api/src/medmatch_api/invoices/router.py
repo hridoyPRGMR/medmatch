@@ -19,6 +19,7 @@ from medmatch_api.db import get_db_pool
 from medmatch_api.invoices import repo
 from medmatch_api.invoices.files import detect_mime_type, sha256_hex
 from medmatch_api.invoices.schemas import JobAccepted, JobDetail
+from medmatch_api.rate_limit import limit_ai_requests
 
 router = APIRouter(prefix="/api", tags=["invoices"])
 pool_dependency = Depends(get_db_pool)
@@ -33,7 +34,12 @@ _PERSIST_ERRORS = (
 )
 
 
-@router.post("/invoices/match", status_code=202, response_model=JobAccepted)
+@router.post(
+    "/invoices/match",
+    status_code=202,
+    response_model=JobAccepted,
+    dependencies=[Depends(limit_ai_requests)],
+)
 async def match_invoice(
     request: Request,
     file: UploadFile = File(...),  # noqa: B008 - FastAPI declaration
@@ -124,7 +130,12 @@ async def get_job(job_id: UUID, pool: AsyncConnectionPool = pool_dependency):
     return job
 
 
-@router.post("/jobs/{job_id}/retry", status_code=202, response_model=JobAccepted)
+@router.post(
+    "/jobs/{job_id}/retry",
+    status_code=202,
+    response_model=JobAccepted,
+    dependencies=[Depends(limit_ai_requests)],
+)
 async def retry_job(job_id: UUID, pool: AsyncConnectionPool = pool_dependency):
     job = await repo.get_job(pool, job_id)
     if job is None:

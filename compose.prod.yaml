@@ -1,0 +1,72 @@
+# Single small server. Only Caddy (80/443) is reachable from outside.
+# Run: docker compose -f compose.prod.yaml up -d
+# Needs a .env beside this file with DOMAIN and POSTGRES_PASSWORD.
+name: medmatch
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: medmatch
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./medmatch-api/sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d medmatch"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  api: &backend
+    build: ./medmatch-api
+    image: medmatch-api
+    restart: unless-stopped
+    env_file: ./medmatch-api/.env
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/medmatch
+      LOCAL_STORAGE_DIR: /app/private-storage
+      CORS_ORIGINS: https://${DOMAIN:?set DOMAIN in .env}
+      WORKER_CONCURRENCY: 1
+      RATE_LIMIT_PER_HOUR: ${RATE_LIMIT_PER_HOUR:-20}
+      RATE_LIMIT_PER_DAY: ${RATE_LIMIT_PER_DAY:-100}
+    volumes:
+      - invoice_storage:/app/private-storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    <<: *backend
+    command: ["uv", "run", "--no-sync", "python", "-m", "medmatch_api.worker"]
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ""
+        API_PROXY_URL: http://api:8000
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - frontend
+
+volumes:
+  postgres_data:
+  invoice_storage:
+  caddy_data:

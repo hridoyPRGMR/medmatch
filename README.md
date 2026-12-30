@@ -186,6 +186,12 @@ This demonstrates the checks; it does not verify the invoice, because the order
 is made from the invoice itself. Results are not saved and never reach the case
 desk, and "Sent twice" is simulated. The file is still sent to Gemini.
 
+## Hosting
+
+See [docs/deploy-azure.md](docs/deploy-azure.md) to run a demo on Azure for
+Students. Endpoints that call Gemini are limited per visitor per hour and for
+everyone per day (`RATE_LIMIT_PER_HOUR`, `RATE_LIMIT_PER_DAY`).
+
 ## Configuration
 
 See [`medmatch-api/.env.example`](medmatch-api/.env.example). Files are stored
