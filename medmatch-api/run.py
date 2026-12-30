@@ -3,7 +3,7 @@ import sys
 
 import uvicorn
 
-from cod_recon_api.main import app
+from medmatch_api.main import app
 
 
 async def serve() -> None:

@@ -1,108 +1,68 @@
-# COD Reconciliation Desk
+# MedMatch — Hospital Pharmacy & Reagent 3-Way Match
 
-A bilingual, Dockerized exception desk for COD deliveries whose order, payment, or courier evidence arrives outside the normal connected systems. It turns off-system messages and independently produced slips into structured cases, compares amounts with deterministic rules, and prepares Bangla follow-ups for human review.
+Checks a supplier invoice (PDF or image) against the **purchase order** and the
+**goods received note** before it is paid, and drafts a neutral supplier query
+when they disagree. Hospital procurement data only: there is no patient or PHI
+field anywhere, and patient information must not be uploaded.
 
-This complements a connected checkout, payment gateway, or courier system; it does not replace them. AI extracts candidate facts and drafts messages. It does not authenticate payment screenshots, verify claims, approve adjustments, or determine fault.
+Gemini reads the document and words the drafts. All matching and money math is
+plain Python `Decimal` over PostgreSQL `NUMERIC(12,2)`. A person resolves every
+exception.
 
-## Features
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as FastAPI
+    participant D as PostgreSQL
+    participant S as Private storage
+    participant W as Worker
+    participant G as Gemini
 
-- Analyze Banglish/Bangla order context and JPG, PNG, or WebP slip images.
-- Extract candidate order, amount, adjustment, transaction-reference, address-risk, and uncertainty fields.
-- Classify COD exceptions using Python `Decimal` rules and PostgreSQL order data.
-- Flag duplicate MFS transaction references and handwritten challan edits.
-- Store the intake, proof image, and case together; review and resolve cases from the case desk.
-- Copy Bangla manager, merchant, and rider follow-ups.
-- Try synthetic slips from the intake page's sample gallery.
+    C->>A: POST /api/invoices/match (file, Idempotency-Key)
+    A->>D: reserve (vendor_scope, key)
+    A->>S: save file
+    A->>D: invoice + queued job (one transaction)
+    A-->>C: 202 invoice_id, job_id
+    W->>D: claim job (FOR UPDATE SKIP LOCKED)
+    W->>D: look up file_sha256 in invoice_blobs
+    opt not cached
+        W->>G: Prompt 1: transcribe the invoice
+    end
+    W->>D: load PO + GRN, claim invoice ref
+    W->>W: deterministic 3-way match
+    opt not MATCHED
+        W->>G: Prompt 2: word the computed variances
+    end
+    W->>D: invoice, case and job result (one transaction)
+    C->>A: GET /api/jobs/{job_id}
+```
+
+No database transaction is open during a Gemini call. There is no Redis, Celery
+or in-process background task: the `match_jobs` table is the queue.
 
 ## Run with Docker
 
-From the repository root, create the API environment file if it does not
-already exist:
-
 ```powershell
-Copy-Item cod-recon-api/.env.example cod-recon-api/.env
+Copy-Item medmatch-api/.env.example medmatch-api/.env   # then set GEMINI_API_KEY
+docker compose up -d --build
 ```
 
-Set `GEMINI_API_KEY` in `cod-recon-api/.env` to enable Gemini extraction and follow-up drafting. Keep the key private and do not commit `.env`. With the key blank, the API's limited local fallback can process text but cannot read image contents.
+Open <http://localhost:3000>; API docs are at <http://localhost:8000/docs>.
+The compose database is `medmatch` in its own volume, created and seeded on
+first start.
 
-Start the frontend, API, and PostgreSQL:
+## Run locally
 
-```powershell
-docker compose up --build -d
-```
-
-Open:
-
-- Intake and sample slips: http://localhost:3000/intake
-- Case desk: http://localhost:3000/cases
-- API health: http://localhost:8000/health
-- Interactive API docs: http://localhost:8000/docs
-
-Stop the stack with `docker compose down`. This leaves the named PostgreSQL volume intact.
-
-## Database setup and migration
-
-A **fresh** PostgreSQL volume automatically runs `cod-recon-api/sql/001_schema.sql` and `002_seed.sql`. The seed creates 12 synthetic orders: exception scenarios `402`–`405` and visual demo orders `601`–`608`. The slip gallery currently exercises orders `601`–`604`.
-
-Existing v1 databases need the one-time migration below. It archives the original tables as `orders_legacy_v1` and `reconciliation_cases_legacy_v1`, then copies their records into the v2 schema. Stop the API first:
-
-```powershell
-docker compose stop api
-docker compose exec -T postgres psql -U postgres -d cod_recon -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/migrations/003_v2_schema.sql
-docker compose exec -T postgres psql -U postgres -d cod_recon -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/002_seed.sql
-docker compose up --build -d
-```
-
-Run this migration **only once** for a v1 volume. If either archive table already exists, the migration has already been applied; do not rerun it. Never delete the PostgreSQL volume to apply a schema change.
-
-### Synthetic scenarios
-
-| Order | Expected COD | Scenario |
-| --- | ---: | --- |
-| `402` | ৳1,850 | ৳300 advance is claimed; collected amount may be ৳1,550. The claim remains unverified. |
-| `403` | ৳2,400 | ৳600 item return / partial-delivery claim. |
-| `404` | ৳1,270 | ৳70 delivery-charge dispute. |
-| `405` | ৳1,500 | Duplicate transaction-reference review; submit two intakes with the same test TxnID to exercise the duplicate rule. |
-| `601`–`608` | varies | Synthetic short, exact-match, over-collection, and other visual/demo orders. |
-
-All seeded names, addresses, phone values, and rider details are synthetic. Uploaded demo slips are independent test evidence, not generated by the application.
-
-## API overview
-
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `POST` | `/api/intake/analyze` | Extract evidence, compare with the order ledger, classify, draft follow-ups, and persist the intake and case atomically. |
-| `GET` | `/api/cases?status=OPEN` | List cases; supported statuses are `OPEN`, `FOLLOWUP_SENT`, and `RESOLVED`. |
-| `GET` | `/api/cases/{id}` | Read case details and extracted evidence. |
-| `GET` | `/api/cases/{id}/image` | Retrieve the stored proof image. |
-| `PATCH` | `/api/cases/{id}/resolve` | Record follow-up/resolution status, adjustment verification, and a note. |
-
-`POST /api/intake/analyze` accepts JSON with optional `message`, `order_code_hint`, `image_base64`, and `mime_type`. At least one of the message, order-code hint, or image is required; `mime_type` is required with an image. Accepted image MIME types are `image/jpeg`, `image/png`, and `image/webp`.
-
-Core mismatch types include `ORDER_NOT_FOUND`, `DUPLICATE_TXN_REF`, `MANUAL_CHECK_NEEDED`, `SHORT_COLLECTION`, `OVER_COLLECTION`, `CLAIMED_ADVANCE_UNVERIFIED`, `PARTIAL_DELIVERY_PENDING`, `DELIVERY_CHARGE_MISMATCH`, `MISSING_SIGNATURE`, `HANDWRITTEN_OVERRIDE_MATCH`, and `INCOMPLETE_ADDRESS`.
-
-## Local development and checks
-
-The Docker Compose setup is the recommended way to run the whole app. For local development, start PostgreSQL from the repository root:
+Requirements: Python 3.13, `uv`, PostgreSQL, Node 24.
 
 ```powershell
 docker compose up -d postgres
-```
-
-Then run each app in a separate terminal.
-
-API (Python 3.13 and `uv`):
-
-```powershell
-Set-Location cod-recon-api
-Copy-Item .env.example .env
+Set-Location medmatch-api
+Copy-Item .env.example .env        # set GEMINI_API_KEY
 uv sync --group dev
-uv run python run.py
+uv run python run.py               # API on :8000
+uv run python -m medmatch_api.worker   # second terminal
 ```
-
-Set `GEMINI_API_KEY` in `cod-recon-api/.env` if you want to use Gemini locally.
-
-Frontend (Node.js and npm):
 
 ```powershell
 Set-Location frontend
@@ -110,19 +70,141 @@ npm ci
 npm run dev
 ```
 
-Run backend checks from `cod-recon-api`:
+If PostgreSQL is also installed natively, it may already own port 5432. Start
+compose with another port and match it in `DATABASE_URL`:
 
 ```powershell
-uv run pytest
+$env:POSTGRES_PORT = "5434"
+docker compose up -d postgres
+```
+
+## Database setup and reset
+
+There is no migration from the previous courier schema; use a new database.
+
+- **Docker:** nothing to do. The new `medmatch_postgres_data` volume
+  initialises itself, and any old volume is left untouched.
+- **Your own PostgreSQL** (from `medmatch-api/`):
+
+  ```powershell
+  createdb -U postgres medmatch
+  psql -U postgres -d medmatch -f sql/001_schema.sql -f sql/002_seed.sql
+  ```
+
+- **Wipe and reseed `medmatch`** (destroys its data):
+
+  ```powershell
+  psql -U postgres -d medmatch -f sql/dev/reset.sql
+  ```
+
+## API
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/invoices/match` | Multipart `file`, optional `po_number`, `grn_number`, `vendor_code`; optional `Idempotency-Key` header. Returns `202`. |
+| `GET /api/jobs/{job_id}` | Job status, error and match result |
+| `POST /api/jobs/{job_id}/retry` | Requeue a `failed` job |
+| `GET /api/cases?status=OPEN&limit=100` | `OPEN`, `FOLLOWUP_SENT` or `RESOLVED` |
+| `GET /api/cases/{id}` | Variances, findings, drafts, duplicate link |
+| `GET /api/cases/{id}/document` | The uploaded invoice |
+| `PATCH /api/cases/{id}/resolve` | `{"status": "RESOLVED", "resolution_note": "..."}` |
+| `POST /api/try/extract` | Read a file and return its fields (nothing stored) |
+| `POST /api/try/scenario` | Build a test PO and GRN from those fields |
+| `POST /api/try/match` | Match against the edited test data (nothing stored) |
+| `POST /api/try/sample` | Match a file against the loaded orders (nothing stored) |
+| `GET /health` | Liveness |
+
+```powershell
+curl.exe -X POST http://localhost:8000/api/invoices/match `
+  -H "Idempotency-Key: demo-1" `
+  -F "file=@frontend/public/sample_invoices/rate_variance.pdf"
+```
+
+A retry with the same key and the same request returns the original `202` body.
+The same key with a different request, or while the first request is still being
+saved, returns `409`.
+
+The API has **no authentication**. Keep it on a trusted network.
+
+## Match rules
+
+All findings are recorded; the case takes the first type in this order.
+
+| Type | Raised when |
+| --- | --- |
+| `DUPLICATE_INVOICE_REF` | The vendor's normalized invoice ref is already claimed |
+| `PO_OR_GRN_NOT_FOUND` | No PO, a different vendor's PO, no GRN, or several GRNs and no `grn_number` |
+| `MANUAL_CHECK_NEEDED` | Missing or unreadable total, ref or line value; low confidence; uncertain money fields; unknown line; different vendor name; total off with no line explanation |
+| `RATE_VARIANCE` | Invoiced unit rate differs from the PO |
+| `SHORT_QUANTITY` | Invoiced more than received, or received less than ordered |
+| `MISSING_BONUS_UNITS` | Received or invoiced bonus below the PO bonus |
+| `VAT_OR_DISCOUNT_MISMATCH` | VAT or discount percent differs from the PO |
+| `SHORT_EXPIRY_BATCH` | Batch expires within `min_expiry_months` of the GRN date |
+| `MATCHED` | None of the above |
+
+- Expected total per line is `min(ordered, received) × PO rate`, less discount,
+  plus VAT, rounded half up. `INVOICE_TOTAL_TOLERANCE` (default 1.00) absorbs
+  supplier rounding.
+- Invoice lines are matched to PO lines by SKU, then by exact item name.
+- A `MATCHED` case with no review flags is stored as `RESOLVED`; everything else
+  opens as `OPEN` and its job ends `needs_review`.
+
+## Duplicates and failures
+
+- Every submission keeps its own audit row, including duplicates.
+- An identical file (`file_sha256`, same vendor scope) reuses the cached
+  extraction, is still matched, and links to the first invoice.
+- An invoice ref is claimed only after its PO and GRN resolve, so an upload with
+  a wrong PO number can be corrected and resubmitted.
+- Timeouts, `429` and `5xx` back off exponentially. Permanent or exhausted
+  extraction errors mark the job `failed`; the file is kept for a retry.
+- If drafting fails after its short retries, the case is saved without a draft.
+
+## Sample data
+
+`sql/002_seed.sql` holds fictional vendors with one PO and GRN per scenario.
+The matching PDFs are in `frontend/public/sample_invoices/` and on the upload
+page; regenerate them with `uv run python scripts/make_sample_invoices.py`.
+Each file can be matched once: a second upload is correctly reported as a
+duplicate.
+
+## Sample runs
+
+Samples on the upload page run through `/api/try/sample`: matched against the
+seeded orders but not saved, so each gives the same result every time. **Save to
+case desk** then submits the file for real; submitting one twice is flagged as a
+duplicate.
+
+## Test your own invoice
+
+The **Test your own** page (`/try`) lets a reviewer use their own document
+without any seeded order. The app reads the invoice, builds a test PO and GRN
+with the chosen problem planted in them, lets the reviewer edit the values, and
+runs the same matching rules.
+
+This demonstrates the checks; it does not verify the invoice, because the order
+is made from the invoice itself. Results are not saved and never reach the case
+desk, and "Sent twice" is simulated. The file is still sent to Gemini.
+
+## Configuration
+
+See [`medmatch-api/.env.example`](medmatch-api/.env.example). Files are stored
+privately on disk by default; set `STORAGE_BACKEND=s3` and the `S3_*` values for
+a private S3-compatible bucket.
+
+## Checks
+
+```powershell
+Set-Location medmatch-api
+uv run pytest -v
 uv run ruff check
 uv run ruff format --check
 ```
 
-Run frontend checks from `frontend`:
+Database tests are skipped unless `TEST_DATABASE_URL` points at PostgreSQL. They
+work inside a temporary schema that they drop afterwards.
 
 ```powershell
-npm run lint
-npm run build
+$env:TEST_DATABASE_URL = "postgresql://postgres:postgres@localhost:5432/medmatch"
+uv run pytest -v
 ```
-
-See [docs/Plan.md](docs/Plan.md) for the user story, system boundaries, data model, classification priorities, and implementation status.

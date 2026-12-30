@@ -1,7 +1,7 @@
 [project]
-name = "cod-recon-api"
+name = "medmatch-api"
 version = "0.1.0"
-description = "Add your description here"
+description = "Hospital pharmacy and reagent 3-way match API"
 readme = "README.md"
 authors = [
     { name = "Hridoy", email = "hridoymia.prgmr@gmail.com" }
@@ -9,13 +9,11 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "fastapi[standard]>=0.168.5",
+    "boto3>=1.42.0",
     "google-genai>=3.12.0",
     "psycopg[binary,pool]>=3.3.11",
     "pydantic-settings>=2.16.4",
 ]
-
-[project.scripts]
-cod-recon-api = "cod_recon_api:main"
 
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]
@@ -28,4 +26,7 @@ dev = [
 ]
 
 [tool.fastapi]
-entrypoint = "cod_recon_api.main:app"
+entrypoint = "medmatch_api.main:app"
+
+[tool.pytest.ini_options]
+testpaths = ["src/medmatch_api/tests"]

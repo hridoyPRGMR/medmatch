@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "COD Reconciliation Desk",
-  description: "Cash-on-delivery reconciliation operations desk",
+  title: "MedMatch",
+  description: "Hospital pharmacy and reagent 3-way match desk",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -1,0 +1,55 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 1054 >>
+stream
+BT /F1 16 Tf 40 800 Td (Jamuna Demo Reagents and Surgicals) Tj ET
+BT /F1 9 Tf 40 780 Td (MOCK DATA FOR SOFTWARE TESTING - NOT A REAL INVOICE) Tj ET
+BT /F1 11 Tf 40 750 Td (Invoice No: JRS-INV-5505) Tj ET
+BT /F1 11 Tf 40 734 Td (PO No: PO-2026-005) Tj ET
+BT /F1 11 Tf 40 718 Td (Invoice Date: 2026-12-12     Currency: BDT) Tj ET
+BT /F1 8 Tf 40 690 Td (SKU) Tj ET
+BT /F1 8 Tf 95 690 Td (Item) Tj ET
+BT /F1 8 Tf 300 690 Td (Qty) Tj ET
+BT /F1 8 Tf 335 690 Td (Bonus) Tj ET
+BT /F1 8 Tf 372 690 Td (Rate) Tj ET
+BT /F1 8 Tf 425 690 Td (Disc%) Tj ET
+BT /F1 8 Tf 460 690 Td (VAT%) Tj ET
+BT /F1 8 Tf 492 690 Td (Batch) Tj ET
+BT /F1 8 Tf 545 690 Td (Expiry) Tj ET
+BT /F1 8 Tf 40 672 Td (NS-500) Tj ET
+BT /F1 7 Tf 95 672 Td (Normal saline 0.9% 500ml bag) Tj ET
+BT /F1 8 Tf 300 672 Td (300) Tj ET
+BT /F1 8 Tf 335 672 Td (0) Tj ET
+BT /F1 8 Tf 372 672 Td (62.00) Tj ET
+BT /F1 8 Tf 425 672 Td (0) Tj ET
+BT /F1 8 Tf 460 672 Td (15) Tj ET
+BT /F1 8 Tf 492 672 Td (NS2611) Tj ET
+BT /F1 8 Tf 545 672 Td (2028-11) Tj ET
+BT /F1 12 Tf 372 600 Td (Total payable: 21,390.00) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000311 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1417
+%%EOF

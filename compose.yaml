@@ -3,31 +3,50 @@ services:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: cod_recon
+      POSTGRES_DB: medmatch
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./cod-recon-api/sql:/docker-entrypoint-initdb.d:ro
+      - medmatch_postgres_data:/var/lib/postgresql/data
+      - ./medmatch-api/sql:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d cod_recon"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d medmatch"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   api:
     build:
-      context: ./cod-recon-api
+      context: ./medmatch-api
     restart: unless-stopped
     env_file:
-      - ./cod-recon-api/.env
+      - ./medmatch-api/.env
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/cod_recon
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/medmatch
       CORS_ORIGINS: http://localhost:3000
+      LOCAL_STORAGE_DIR: /app/private-storage
     ports:
       - "8000:8000"
+    volumes:
+      - invoice_storage:/app/private-storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./medmatch-api
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "-m", "medmatch_api.worker"]
+    env_file:
+      - ./medmatch-api/.env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/medmatch
+      LOCAL_STORAGE_DIR: /app/private-storage
+    volumes:
+      - invoice_storage:/app/private-storage
     depends_on:
       postgres:
         condition: service_healthy
@@ -47,4 +66,5 @@ services:
       - api
 
 volumes:
-  postgres_data:
+  medmatch_postgres_data:
+  invoice_storage:
